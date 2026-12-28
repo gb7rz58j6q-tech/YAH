@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>رمال الصحراء</title>
+<meta name="claude:search" content="لعبة قيادة سيارة ثلاثية الأبعاد بين كثبان الصحراء. البحث عن كنوز مخفية حول الواحات وتفادي الصخور والنخيل، بلوحة المفاتيح أو اللمس. 3D desert off-road driving game for PC and mobile.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@600;800&family=Reem+Kufi:wght@700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#1f2a5c;--paper:#fff6e6;--accent:#e0662b;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--ink:#141b40;--paper:#f3e6cc;color-scheme:dark}}
+:root[data-theme="dark"]{--ink:#141b40;--paper:#f3e6cc}
+html,body{height:100%;margin:0;overflow:hidden;background:var(--ink);font-family:Cairo,sans-serif;user-select:none;-webkit-user-select:none;touch-action:none}
+canvas{position:fixed;inset:0;display:block}
+#hud{position:fixed;top:calc(16px + env(safe-area-inset-top,0px));left:20px;right:20px;display:flex;justify-content:space-between;color:var(--paper);font-weight:800;font-size:20px}
+.chip{background:var(--ink);border-radius:8px;padding:6px 16px}
+#hint{position:fixed;top:72px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--paper);font-weight:800;border-radius:8px;padding:4px 18px;white-space:nowrap}
+#menu{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;background:#1f2a5cd9;color:var(--paper)}
+#menu h1{font:700 48px "Reem Kufi",Cairo,sans-serif;margin:0}
+#menu p{margin:0;max-width:34ch}
+#go{font:800 20px Cairo,sans-serif;background:var(--accent);color:#fff;border:0;border-radius:10px;padding:10px 34px}
+.pad{position:fixed;bottom:calc(16px + env(safe-area-inset-bottom,0px));display:none;gap:12px;direction:ltr}
+.pad button{width:72px;height:72px;border-radius:50%;border:3px solid var(--paper);background:#1f2a5cbb;color:var(--paper);font:800 18px Cairo,sans-serif;touch-action:none}
+@media (pointer:coarse){.pad{display:flex}}
+</style>
+</head>
+<body>
+<div id="hud"><span class="chip">الكنوز: <b id="score">0</b>/8</span><span class="chip"><b id="speed">0</b> كم/سا</span></div>
+<div id="hint"></div>
+<div class="pad" style="left:14px"><button data-k="L">◀</button><button data-k="R">▶</button></div>
+<div class="pad" style="right:14px"><button data-k="B">فرامل</button><button data-k="G">بنزين</button></div>
+<div id="menu"><h1 id="title">رمال الصحراء</h1><p id="msg">ابحث عن 8 كنوز نصف مدفونة. لا سهم يدلك: معظمها مخبأ حول الواحات، ومؤشر «بارد / ساخن» دليلك.<br>القيادة: الأسهم أو WASD (أو ZQSD)<br>الفرملة اليدوية: زر المسافة</p><button id="go">ابدأ القيادة</button></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let R;
+try{R=new THREE.WebGLRenderer({antialias:true})}catch(e){$('msg').textContent='تعذّر تشغيل الرسوم ثلاثية الأبعاد. تأكد من الإنترنت ثم أعد فتح الصفحة في Chrome.';$('go').hidden=true;throw e}
+const M=matchMedia('(pointer:coarse)').matches;R.setPixelRatio(Math.min(devicePixelRatio,M?1.25:2));R.shadowMap.enabled=true;R.shadowMap.type=THREE.PCFSoftShadowMap;document.body.prepend(R.domElement);
+const S=new THREE.Scene(),C=new THREE.PerspectiveCamera(65,1,.5,600);
+S.background=new THREE.Color(0xf3c98b);S.fog=new THREE.Fog(0xf3c98b,110,195);
+const sky=new THREE.Mesh(new THREE.SphereGeometry(400,32,16),new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,
+ vertexShader:'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+ fragmentShader:`varying vec3 d;void main(){vec3 n=normalize(d);
+ vec3 c=mix(vec3(.953,.788,.545),vec3(.25,.48,.82),smoothstep(0.,.55,n.y));c=mix(c,vec3(.6,.38,.2),smoothstep(0.,.2,-n.y));
+ float s=max(dot(n,normalize(vec3(.5,.8,.3))),0.);c+=vec3(1.,.8,.5)*(pow(s,900.)*8.+pow(s,12.)*.3);
+ gl_FragColor=vec4(c,1.);
+ #include <encodings_fragment>
+ }`}));
+const env=new THREE.Scene();env.add(sky.clone());
+S.environment=new THREE.PMREMGenerator(R).fromScene(env,0,1,500).texture;S.add(sky);
+const rt=new THREE.WebGLMultisampleRenderTarget(1,1);
+const post=new THREE.ShaderMaterial({uniforms:{t:{value:rt.texture},a:{value:0}},depthTest:false,
+ vertexShader:'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}',
+ fragmentShader:'uniform sampler2D t;uniform float a;varying vec2 u;void main(){vec2 o=u-vec2(.5,.45);vec2 d=o*a*smoothstep(.15,.6,length(o));vec4 c=vec4(0.);for(int i=0;i<10;i++)c+=texture2D(t,u-d*float(i)/9.);gl_FragColor=c/10.;}'});
+const quad=new THREE.Scene(),qc=new THREE.OrthographicCamera(-1,1,1,-1,0,1);quad.add(new THREE.Mesh(new THREE.PlaneGeometry(2,2),post));
+function size(){R.setSize(innerWidth,innerHeight);rt.setSize(innerWidth*R.getPixelRatio(),innerHeight*R.getPixelRatio());C.aspect=innerWidth/innerHeight;C.updateProjectionMatrix()}
+addEventListener('resize',size);size();
+const sun=new THREE.DirectionalLight(0xffdca8,.8);sun.castShadow=true;sun.shadow.mapSize.set(M?1024:4096,M?1024:4096);sun.shadow.bias=-.0003;sun.shadow.normalBias=.03;
+Object.assign(sun.shadow.camera,{left:-30,right:30,top:30,bottom:-30});S.add(sun,sun.target);
+const OAS=[[25,90],[-150,50],[130,-140],[-90,-200],[220,150],[-200,220]];
+const base=(x,z)=>Math.sin(x*.03)*Math.cos(z*.025)*4+Math.sin((x+z)*.07)*1.2+Math.sin(x*.011-z*.017)*5;
+const LV=OAS.map(([a,b])=>base(a,b)-1);
+const H=(x,z)=>OAS.reduce((h,[a,b],i)=>{const t=Math.min(1,Math.max(0,(Math.hypot(x-a,z-b)-17)/16));return LV[i]+(h-LV[i])*t*t*(3-2*t)},base(x,z));
+const mat=(c,m=0,r=.9)=>new THREE.MeshStandardMaterial({color:c,metalness:m,roughness:r});
+function mesh(g,m,x=0,y=0,z=0,p=S){const o=new THREE.Mesh(g,m);o.position.set(x,y,z);o.castShadow=true;p.add(o);return o}
+const box=(w,h,d)=>new THREE.BoxGeometry(w,h,d),cyl=(a,b,h,n=12)=>new THREE.CylinderGeometry(a,b,h,n);
+
+const cv=document.createElement('canvas');cv.width=cv.height=1024;
+const cx=cv.getContext('2d');cx.fillRect(0,0,1024,1024);cx.lineCap='round';
+const tt=new THREE.CanvasTexture(cv);tt.flipY=false;tt.generateMipmaps=false;tt.minFilter=THREE.LinearFilter;
+const uni={uT:{value:tt},uO:{value:new THREE.Vector2()},uC:{value:new THREE.Vector2()}};
+let ox=0,oz=0,prev=null;
+const tg=new THREE.PlaneGeometry(2,2,M?180:360,M?180:360);tg.rotateX(-Math.PI/2);
+const tp=tg.attributes.position,warp=u=>200*(.15*u+.85*u**5);
+for(let i=0;i<tp.count;i++){tp.setX(i,warp(tp.getX(i)));tp.setZ(i,warp(tp.getZ(i)))}
+const gm=mat(0xd99a4e);gm.envMapIntensity=.7;
+gm.onBeforeCompile=s=>{Object.assign(s.uniforms,uni);
+ s.vertexShader=`uniform sampler2D uT;uniform vec2 uO,uC;varying vec2 vT,vW;
+float sand(vec2 p){
+ float h=sin(p.x*.03)*cos(p.y*.025)*4.+sin((p.x+p.y)*.07)*1.2+sin(p.x*.011-p.y*.017)*5.;
+ ${OAS.map(([a,b],i)=>`h=mix(${LV[i].toFixed(3)},h,smoothstep(17.,33.,distance(p,vec2(${a}.,${b}.))));`).join('')}
+ h+=sin(p.x*2.6+p.y*1.3+sin(p.y*.35)*3.)*.07*(1.-smoothstep(16.,34.,distance(p,uC)));
+ vec2 t=(p-uO)/128.+.5;
+ if(t.x>0.&&t.x<1.&&t.y>0.&&t.y<1.)h-=texture2D(uT,t).r*.2;
+ return h;}
+`+s.vertexShader
+  .replace('#include <beginnormal_vertex>',`vec2 wp=position.xz+modelMatrix[3].xz;vT=(wp-uO)/128.+.5;vW=wp;
+vec2 e=vec2(.15,0.);
+vec3 objectNormal=normalize(vec3(sand(wp-e)-sand(wp+e),.3,sand(wp-e.yx)-sand(wp+e.yx)));`)
+  .replace('#include <begin_vertex>','vec3 transformed=vec3(position.x,sand(wp),position.z);');
+ s.fragmentShader='uniform sampler2D uT;varying vec2 vT,vW;\n'+s.fragmentShader.replace('#include <color_fragment>',`vec2 in_=step(abs(vT-.5),vec2(.499)),tk=texture2D(uT,vT).rg*in_.x*in_.y;float wt=tk.y;
+ ${OAS.map(([a,b])=>`wt=max(wt,1.-smoothstep(10.5,13.5,distance(vW,vec2(${a}.,${b}.))));`).join('')}
+ diffuseColor.rgb*=(1.-tk.x*.3)*(1.-wt*.45);`).replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.15,wt);')};
+const ground=mesh(tg,gm);ground.castShadow=false;ground.receiveShadow=true;ground.frustumCulled=false;
+function terrain(x,z){ground.position.set(Math.round(x*2)/2,0,Math.round(z*2)/2);uni.uC.value.set(x,z);
+ const nx=Math.round(x/8)*8,nz=Math.round(z/8)*8;if(nx===ox&&nz===oz)return;
+ cx.globalCompositeOperation='copy';cx.drawImage(cv,(ox-nx)*8,(oz-nz)*8);
+ cx.globalCompositeOperation='destination-over';cx.fillRect(0,0,1024,1024);
+ ox=nx;oz=nz;uni.uO.value.set(ox,oz);tt.needsUpdate=true}
+
+const car=new THREE.Group();S.add(car);
+const tex=(s,draw)=>{const c=document.createElement('canvas');c.width=c.height=s;draw(c.getContext('2d'),s);return new THREE.CanvasTexture(c)};
+const wear=tex(512,(g,s)=>{g.fillStyle='#f4f1e8';g.fillRect(0,0,s,s);
+ for(let i=0;i<1800;i++){const t=Math.random()*s,d=Math.random()**3*34,[a,b]=[[t,d],[t,s-d],[d,t],[s-d,t]][i%4];
+  g.fillStyle=['#6b4a32','#8a8d90','#c9a77a'][i%3];g.beginPath();g.arc(a,b,Math.random()*5*(1-d/40)+.5,0,7);g.fill()}});
+function rbox(w,h,d,r){const g=new THREE.BoxGeometry(w,h,d,32,16,40),p=g.attributes.position,nm=g.attributes.normal,v=new THREE.Vector3(),c=new THREE.Vector3(),m=new THREE.Vector3(w/2-r,h/2-r,d/2-r),mn=m.clone().negate();
+ for(let i=0;i<p.count;i++){v.fromBufferAttribute(p,i);c.copy(v).clamp(mn,m);v.sub(c).normalize();nm.setXYZ(i,v.x,v.y,v.z);v.multiplyScalar(r).add(c);p.setXYZ(i,v.x,v.y,v.z)}return g}
+const paint=mat(0xffffff,.45,.28),dark=mat(0x22242a,.3,.45),glass=mat(0x1d3550,.9,.05),rim=mat(0xbbbbbb,.9,.25);paint.map=wear;
+mesh(rbox(2,.75,4,.2),paint,0,.95,0,car);mesh(rbox(1.85,.8,2,.3),paint,0,1.65,-.45,car);
+mesh(rbox(1.9,.45,1.6,.12),glass,0,1.75,-.4,car);mesh(rbox(1.55,.45,.08,.03),glass,0,1.72,.54,car);
+mesh(rbox(1.6,.12,1.6,.05),dark,0,2.12,-.5,car);mesh(rbox(2.15,.28,.35,.1),dark,0,.75,2.02,car);
+[-.65,.65].forEach(x=>mesh(box(.35,.2,.08),new THREE.MeshBasicMaterial({color:0xfff6c0}),x,1.08,2,car));
+const decal=new THREE.MeshStandardMaterial({transparent:true,roughness:.4,polygonOffset:true,polygonOffsetFactor:-2,map:tex(256,g=>{g.fillStyle='#006233';g.beginPath();g.arc(128,128,115,0,7);g.fill();g.fillStyle='#fff';g.font='bold 120px sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText('16',128,136)})});
+[-1,1].forEach(s=>{mesh(new THREE.PlaneGeometry(.5,.5),decal,s*1.006,.96,.2,car).rotation.y=s*Math.PI/2});
+const wheels=[];
+[[-1.1,1.3],[1.1,1.3],[-1.1,-1.3],[1.1,-1.3]].forEach(([x,z])=>{const w=new THREE.Group();w.position.set(x,.58,z);car.add(w);
+ mesh(new THREE.TorusGeometry(.4,.2,16,40),dark,0,0,0,w).rotation.y=Math.PI/2;mesh(cyl(.3,.3,.3,32),rim,0,0,0,w).rotation.z=Math.PI/2;
+ for(let j=0;j<16;j++){const a=j*Math.PI/8;mesh(box(.42,.08,.14),dark,0,Math.cos(a)*.57,Math.sin(a)*.57,w).rotation.x=a}
+ mesh(box(.34,.5,.1),dark,0,0,0,w);w.rotation.order='YXZ';wheels.push(w)});
+
+const rnd=(a,b)=>a+Math.random()*(b-a);
+function place(o,cx,cz,min=25){let px,pz;do{const a=rnd(0,6.283),d=rnd(min,110);px=cx+Math.cos(a)*d;pz=cz+Math.sin(a)*d}while(OAS.some(([a,b])=>Math.hypot(px-a,pz-b)<22));o.position.set(px,H(px,pz),pz)}
+const rockG=new THREE.IcosahedronGeometry(1.3,4),rockM=mat(0x8d5a38),trunk=mat(0x7a4a26),leaf=mat(0x3f7a3a);
+{const p=rockG.attributes.position,v=new THREE.Vector3();for(let i=0;i<p.count;i++){v.fromBufferAttribute(p,i);v.multiplyScalar(1+.18*Math.sin(v.x*4)*Math.sin(v.y*5+1)*Math.sin(v.z*4+2)+.06*Math.sin(v.x*11+v.z*9));p.setXYZ(i,v.x,v.y,v.z)}rockG.computeVertexNormals()}
+const obstacles=[],cans=[];
+for(let i=0;i<45;i++){const g=new THREE.Group();S.add(g);const m=mesh(rockG,rockM,0,.5,0,g);m.scale.set(1,rnd(.6,1.2),1);m.rotation.y=rnd(0,6);obstacles.push(g)}
+const grass=mat(0x5d7f35),frond=new THREE.ConeGeometry(.5,3.6,4);
+const wu={time:{value:0},cp:{value:new THREE.Vector3()},cyaw:{value:0},spd:{value:0}};
+const waterMat=(C,P)=>new THREE.ShaderMaterial({uniforms:{...wu,C:{value:C},P:{value:P}},
+vertexShader:'varying vec3 W;void main(){vec4 w=modelMatrix*vec4(position,1.);W=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}',
+fragmentShader:`uniform float time,cyaw,spd;uniform vec3 cp,C;uniform vec4 P[10];varying vec3 W;
+vec3 sky(vec3 n){vec3 c=mix(vec3(.953,.788,.545),vec3(.25,.48,.82),smoothstep(0.,.55,n.y));return c+vec3(1.,.8,.5)*pow(max(dot(n,normalize(vec3(.5,.8,.3))),0.),600.)*8.;}
+void main(){vec2 p=W.xz,g=vec2(cos(p.x*1.7+time*1.6)+cos((p.x+p.y)*3.1-time*2.3),cos(p.y*2.1-time*1.3)+cos((p.x+p.y)*3.1-time*2.3))*.025;
+ vec2 o=p-cp.xz;float r=length(o);g+=o/max(r,.1)*cos(r*5.-time*11.)*exp(-r*.35)*spd*.2;
+ vec3 n=normalize(vec3(-g.x,1.,-g.y)),V=normalize(W-cameraPosition),R=reflect(V,n);R.y=max(R.y,.02);R=normalize(R);
+ vec3 col=sky(R);float best=1e9;
+ for(int i=0;i<10;i++){float s=P[i].w;vec3 q=W-P[i].xyz;
+  float a=dot(R.xz,R.xz),b=dot(q.xz,R.xz),d=b*b-a*(dot(q.xz,q.xz)-.12*s*s);
+  if(d>0.){float t=(-b-sqrt(d))/a,y=q.y+R.y*t;if(t>0.&&t<best&&y>0.&&y<5.*s){best=t;col=vec3(.2,.11,.05);}}
+  vec3 k=vec3(2.8,1.1,2.8)*s,e=(q-vec3(0.,5.*s,0.))/k,f=R/k;a=dot(f,f);b=dot(e,f);d=b*b-a*(dot(e,e)-1.);
+  if(d>0.){float t=(-b-sqrt(d))/a;vec3 m=e+f*t;if(t>0.&&t<best&&abs(sin(atan(m.z,m.x)*4.5))>.4){best=t;col=vec3(.12,.27,.08);}}}
+ float cs=cos(cyaw),sn=sin(cyaw);vec3 q=W-cp-vec3(0.,1.35,0.),ro=vec3(cs*q.x-sn*q.z,q.y,sn*q.x+cs*q.z),rd=vec3(cs*R.x-sn*R.z,R.y,sn*R.x+cs*R.z),h=vec3(1.05,.8,2.05);
+ vec3 t1=(-h-ro)/rd,t2=(h-ro)/rd,mn=min(t1,t2),mx=max(t1,t2);float tn=max(max(mn.x,mn.y),mn.z);
+ if(tn>0.&&tn<min(min(mx.x,mx.y),mx.z)&&tn<best)col=vec3(.7,.68,.62);
+ vec3 T=refract(V,n,.75);float u=length(p-C.xz)/10.,L=(.15+2.5*max(0.,1.-u*u))/max(-T.y,.2);vec2 B=p+T.xz*L;
+ vec3 bed=vec3(.62,.46,.24)+pow(abs(sin(B.x*1.9+sin(B.y*1.4+time))*sin(B.y*2.2+sin(B.x*1.7-time))),6.)*.5;
+ vec3 deep=mix(vec3(.02,.2,.22),bed,exp(-L*vec3(.5,.22,.18)));
+ float F=.02+.98*pow(1.-max(dot(-V,n),0.),5.);
+ gl_FragColor=vec4(mix(mix(deep,col,F),vec3(.953,.788,.545),smoothstep(110.,195.,length(W-cameraPosition))),1.);}`});
+function palm(px,pz,s){const g=new THREE.Group();S.add(g);g.position.set(px,H(px,pz),pz);g.scale.setScalar(s);g.fix=true;
+ mesh(cyl(.22,.42,5,9),trunk,0,2.5,0,g);
+ for(let j=0;j<9;j++){const l=new THREE.Group();l.position.y=5;l.rotation.y=j*.7;g.add(l);const f=mesh(frond,leaf,0,-.2,1.6,l);f.rotation.x=1.85;f.scale.z=.12}
+ obstacles.push(g)}
+const tuft=new THREE.InstancedMesh(new THREE.ConeGeometry(.22,1,5),leaf,OAS.length*150),mx=new THREE.Matrix4();tuft.frustumCulled=false;S.add(tuft);
+OAS.forEach(([a,b],i)=>{const h=LV[i];
+ const P=[],pool=mesh(new THREE.CircleGeometry(10,48),waterMat(new THREE.Vector3(a,h,b),P),a,h+.18,b);pool.rotation.x=-Math.PI/2;pool.castShadow=false;
+ const ring=mesh(new THREE.RingGeometry(12.5,15.5,48),grass,a,h+.1,b);ring.rotation.x=-Math.PI/2;ring.castShadow=false;ring.receiveShadow=true;
+ for(let j=0;j<150;j++){const an=rnd(0,6.283),d=rnd(12.5,17),s=rnd(.5,1.4);tuft.setMatrixAt(i*150+j,mx.makeScale(1,s,1).setPosition(a+Math.cos(an)*d,h+s*.45,b+Math.sin(an)*d))}
+ for(let j=0;j<10;j++){const an=j*.628+rnd(0,.4),d=rnd(11.5,16),px=a+Math.cos(an)*d,pz=b+Math.sin(an)*d,s=rnd(.8,1.25);palm(px,pz,s);P.push(new THREE.Vector4(px,H(px,pz),pz,s))}});
+const wood=mat(0x6b3f1d,.1,.7),gold=mat(0xffc93c,.9,.25);
+for(let i=0;i<8;i++){const g=new THREE.Group();S.add(g);
+ mesh(box(1.6,.8,1),wood,0,.4,0,g);mesh(cyl(.5,.5,1.6,16),wood,0,.8,0,g).rotation.z=Math.PI/2;
+ [-.55,.55].forEach(a=>mesh(box(.14,.95,1.06),gold,a,.6,0,g));mesh(box(.26,.3,.12),gold,0,.75,.52,g);cans.push(g)}
+function hide(){cans.forEach((g,i)=>{const[a,b]=i<6?OAS[i]:[0,0],an=rnd(0,6.283),d=i<6?rnd(28,60):rnd(170,280),px=a+Math.cos(an)*d,pz=b+Math.sin(an)*d;
+ g.position.set(px,H(px,pz)-.45,pz);g.rotation.set(rnd(-.15,.15),rnd(0,6.283),rnd(-.15,.15));g.visible=true})}
+
+const soft=tex(64,g=>{const r=g.createRadialGradient(32,32,0,32,32,32);r.addColorStop(0,'#ffff');r.addColorStop(1,'#fff0');g.fillStyle=r;g.fillRect(0,0,64,64)});
+const mist=[];for(let i=0;i<36;i++){const m=new THREE.Sprite(new THREE.SpriteMaterial({map:soft,color:0xffd9a0,transparent:true,opacity:.18,depthWrite:false}));m.scale.set(38,11,1);place(m,0,0,20);m.position.y+=2;S.add(m);mist.push(m)}
+const N=700,dp=new Float32Array(N*3).fill(-99),dg=new THREE.BufferGeometry();dg.setAttribute('position',new THREE.BufferAttribute(dp,3));
+const dust=new THREE.Points(dg,new THREE.PointsMaterial({color:0xe8b875,size:1.4,map:soft,transparent:true,opacity:.4,depthWrite:false}));dust.frustumCulled=false;S.add(dust);let di=0;
+
+const key={},map={ArrowLeft:'L',KeyA:'L',ArrowRight:'R',KeyD:'R',ArrowUp:'G',KeyW:'G',ArrowDown:'B',KeyS:'B',Space:'H'};
+addEventListener('keydown',e=>{if(map[e.code]){key[map[e.code]]=1;if(run)e.preventDefault()}});
+addEventListener('keyup',e=>key[map[e.code]]=0);
+addEventListener('blur',()=>{for(const i in key)key[i]=0});
+document.querySelectorAll('[data-k]').forEach(b=>{b.onpointerdown=e=>{e.preventDefault();key[b.dataset.k]=1};b.onpointerup=b.onpointercancel=b.onpointerleave=()=>key[b.dataset.k]=0});
+
+let x,z,y,vy,yaw,v,score,run=false,pitch,roll,vp,vr,lv,wet,comp;
+function reset(){x=z=yaw=v=vy=score=pitch=roll=vp=vr=lv=wet=0;comp=[.183,.183,.183,.183];y=H(0,0);terrain(0,0);prev=null;cx.globalCompositeOperation='source-over';cx.fillRect(0,0,1024,1024);tt.needsUpdate=true;
+ obstacles.forEach(o=>{if(!o.fix)place(o,0,0,18)});hide();$('score').textContent=0}
+reset();
+$('go').onclick=()=>{reset();run=true;$('menu').style.display='none'};
+const up=new THREE.Vector3(0,1,0),n=new THREE.Vector3(),q=new THREE.Quaternion(),want=new THREE.Vector3();
+C.position.set(0,y+6,-11);
+let last=performance.now();
+function loop(now){requestAnimationFrame(loop);const dt=Math.min((now-last)/1000,.05);last=now;
+ const k=run?key:{},steer=(k.L?1:0)-(k.R?1:0),fx=Math.sin(yaw),fz=Math.cos(yaw);
+ v+=((k.G?20:0)-(k.B?26:0)-v*.55-(H(x+fx,z+fz)-H(x,z))*9)*dt;v=Math.max(-10,Math.min(34,v));
+ if(!k.G&&!k.B&&Math.abs(v)<1.5)v*=.9;
+ if(k.H)v*=1-dt*4;
+ const inW=OAS.some(([a,b])=>Math.hypot(x-a,z-b)<10);if(inW)v*=1-dt*1.2;wet=inW?1:Math.max(0,wet-dt/8);paint.roughness=.28-.22*wet;dark.roughness=.45-.35*wet;
+ yaw+=steer*dt*1.8*Math.max(-1,Math.min(1,v/8));
+ x+=fx*v*dt;z+=fz*v*dt;
+ const gh=H(x,z),cs=Math.cos(yaw),sn=Math.sin(yaw),h=Math.max(0,dt)/4,acc=h?(v-lv)/(4*h):0,lat=v*steer*1.8*Math.max(-1,Math.min(1,v/8));lv=v;
+ for(let k1=0;k1<4&&h>0;k1++){let F=0,Tp=-acc*.35,Tr=lat*.12;
+  wheels.forEach((w,i)=>{const lx=w.position.x,lz=w.position.z,t=y+1.1+lx*roll-lz*pitch-H(x+lx*cs+lz*sn,z-lx*sn+lz*cs),c=Math.min(.7,1.283-t),
+   f=c>0?Math.max(0,30*c+2*(c-comp[i])/h+Math.max(0,c-.45)*200):0;
+   comp[i]=Math.max(0,c);F+=f;Tp-=f*lz;Tr+=f*lx;w.position.y=1.68-Math.max(.85,Math.min(t,1.283))});
+  vy+=(F-22)*h;y+=vy*h;vp=(vp+Tp/2.5*h)*(1-h);vr=(vr+Tr/1.6*h)*(1-h);pitch+=vp*h;roll+=vr*h}
+ if(y<gh-.35){y=gh-.35;vy=Math.max(vy,0)}
+ terrain(x,z);
+ car.rotation.set(pitch,yaw,roll,'YXZ');car.position.set(x,y,z);
+ wheels.forEach((w,i)=>{w.rotation.x+=v*dt/.58;w.rotation.y=i<2?steer*.45:0});
+ if(y-gh<.3&&Math.abs(v)>.3){const c=Math.cos(yaw),s=Math.sin(yaw),cur=wheels.map(w=>{const a=w.position.x,b=w.position.z;return[x+a*c+b*s,z-a*s+b*c]});
+  if(prev){cx.globalCompositeOperation='lighten';[[7,.47],[4,1]].forEach(([lw,k1])=>{cx.lineWidth=lw;cx.strokeStyle=`rgb(${k1*255|0},${k1*wet*255|0},0)`;cx.beginPath();
+    cur.forEach((p,i)=>{cx.moveTo((prev[i][0]-ox)*8+512,(prev[i][1]-oz)*8+512);cx.lineTo((p[0]-ox)*8+512,(p[1]-oz)*8+512)});cx.stroke()});tt.needsUpdate=true}
+  prev=cur}else prev=null;
+ obstacles.forEach(o=>{const dx=x-o.position.x,dz=z-o.position.z,d=Math.hypot(dx,dz);
+  const rr=o.fix?1.4:2.3;if(d<rr&&y-gh<1.5){x=o.position.x+dx/d*rr;z=o.position.z+dz/d*rr;v*=-.25}
+  if(d>130&&!o.fix)place(o,x,z,80)});
+ let nd=1e9;
+ cans.forEach(o=>{if(!o.visible)return;const d=Math.hypot(x-o.position.x,z-o.position.z);
+  if(run&&d<3){o.visible=false;score++;$('score').textContent=score;return}
+  nd=Math.min(nd,d)});
+ $('hint').textContent=nd<15?'ساخن جدًا':nd<35?'ساخن':nd<70?'دافئ':'بارد';
+ if(run&&score===8){run=false;$('title').textContent='وجدت كل الكنوز';$('msg').textContent='أحسنت! ستُخفى الكنوز في أماكن جديدة عند اللعب من جديد.';$('go').textContent='العب مجددًا';$('menu').style.display='flex'}
+ if(!inW&&Math.abs(v)>3&&y-gh<.3)for(let j=0;j<6;j++){const i=di++%N*3;dp[i]=x-fx*2+rnd(-1.4,1.4);dp[i+1]=y+rnd(.1,.7);dp[i+2]=z-fz*2+rnd(-1.4,1.4)}
+ for(let i=0;i<N*3;i+=3){dp[i]+=dt*1.5;dp[i+1]+=dt*(.6+(i%7)*.15)}
+ mist.forEach(m=>{m.position.x+=dt*1.5;if(Math.hypot(m.position.x-x,m.position.z-z)>120){place(m,x,z,60);m.position.y+=2}});
+ dg.attributes.position.needsUpdate=true;
+ sun.position.set(x+25,y+40,z+15);sun.target.position.set(x,y,z);
+ want.set(x-fx*11,Math.max(y+5.5,H(x-fx*11,z-fz*11)+3),z-fz*11);
+ C.position.lerp(want,Math.min(1,dt*5));C.lookAt(x+fx*4,y+1.5,z+fz*4);
+ $('speed').textContent=Math.round(Math.abs(v)*3.6);
+ wu.time.value=now/1000;wu.cp.value.set(x,y,z);wu.cyaw.value=yaw;wu.spd.value=inW?Math.min(1,Math.abs(v)/10):0;
+ sky.position.copy(C.position);post.uniforms.a.value=Math.max(0,Math.abs(v)-10)/24*.07;
+ R.setRenderTarget(rt);R.render(S,C);R.setRenderTarget(null);R.render(quad,qc)}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

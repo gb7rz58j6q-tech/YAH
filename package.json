@@ -1,0 +1,5 @@
+{"name":"rimal-sahra","version":"1.0.0","main":"main.js",
+ "scripts":{"exe":"electron-builder --win portable --publish never"},
+ "devDependencies":{"electron":"33.2.0","electron-builder":"25.1.8","three":"0.128.0",
+  "@capacitor/core":"6.2.0","@capacitor/cli":"6.2.0","@capacitor/android":"6.2.0"},
+ "build":{"appId":"dz.rimal.sahra","productName":"RimalSahra","files":["main.js","www/**"]}}
